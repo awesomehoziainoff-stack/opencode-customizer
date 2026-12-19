@@ -1,0 +1,13 @@
+id = "oc-customizer"
+name = "OpenCode Customizer"
+version = "2.0.0"
+contract = "1.22"
+description = "Кастомайзер OpenCode Desktop: эффекты (CRT, зерно, виньетка), цветовые темы, панель, настройки и плавающее окно."
+entry = "init.js"
+authors = ["AND1XX"]
+homepage = "https://github.com/awesomehoziainoff-stack/opencode-customizer"
+license = "MIT"
+capabilities = ["shaders", "windows"]
+
+[[stores]]
+name = "settings"

@@ -1,0 +1,14 @@
+{
+  "name": "opencode-customizer",
+  "version": "2.0.0",
+  "description": "Кастомайзер OpenCode Desktop: эффекты (CRT, зерно, виньетка), цветовые темы, панель настроек и плавающее окно.",
+  "type": "module",
+  "license": "MIT",
+  "author": "AND1XX",
+  "homepage": "https://github.com/awesomehoziainoff-stack/opencode-customizer",
+  "keywords": ["opencode", "opencode-plugin", "customizer", "theme", "shader", "effects"],
+  "exports": {
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": ["gui", "README.md", "LICENSE"]
+}
