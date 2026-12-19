@@ -198,7 +198,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!info.any) return;
     let tex = transparentId;
     if (info.wpOn) tex = wallpaperTex(info.key);
-    const targets = ["content", "sidebar", "timeline"];
+    const targets = ["window"];
     for (let i = 0; i < targets.length; i++) {
       try {
         const spec = { shader: shaderId, textures: tex ? [tex] : [], clock: false, order: 0 };
@@ -304,21 +304,17 @@ module.exports = plugin.defineWindow((ctx) => {
       }));
     }
 
-    const preview = rel
-      ? ui.image(
-          { key: "oc-wp-preview", src: rel, w: "full", h: 132, fit: "cover", radius: 12, placeholder: "surface-1" },
-          ui.col({ w: "full", h: "full", center: true, gap: 4, fill: "surface-1", radius: 12 }, [
-            ui.text("Картинка не найдена", { size: 12, color: "text-weak" }),
-            ui.text("положи JPG в wallpapers/wallpaper.jpg", { size: 11, color: "text-weaker" }),
-          ])
-        )
-      : ui.box({ w: "full", h: 132, radius: 12, fill: "surface-1", border: "border-weak", center: true }, [
-          ui.col({ gap: 6, align: "center" }, [
-            ui.icon("appearance", { size: 22, color: "text-weaker" }),
-            ui.text("Обои выключены", { size: 12, color: "text-weak" }),
-            ui.text("Выбери пресет или свою картинку ниже", { size: 11, color: "text-weaker" }),
-          ]),
-        ]);
+    const wpTitle = fx.wallpaperPreset === "off" ? "Обои выключены" : fx.wallpaperPreset === "custom" ? "Своя картинка" : fx.wallpaperPreset === "neon" ? "Неон (фиолетовый)" : "Закат (тёплый)";
+    const wpSub = rel ? "Файл: " + rel : "Выбери пресет или свою картинку ниже";
+    const preview = ui.box({ w: "full", h: 86, radius: 12, fill: "surface-1", border: "border-weak", center: true }, [
+      ui.col({ gap: 6, align: "center" }, [
+        ui.row({ gap: 8, align: "center" }, [
+          ui.icon("appearance", { size: 20, color: fx.wallpaperPreset === "off" ? "text-weaker" : "text-strong" }),
+          ui.text(wpTitle, { size: 13, weight: "semibold", color: fx.wallpaperPreset === "off" ? "text-weak" : "text-strong" }),
+        ]),
+        ui.text(wpSub, { size: 11, color: "text-weaker" }),
+      ]),
+    ]);
 
     const notes = [];
     if (fx.wallpaperPreset === "custom") {

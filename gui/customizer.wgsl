@@ -24,7 +24,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         let db = base.b - bg_b;
         let diff = dr * dr + dg * dg + db * db;
         let mask = wp_amt * (1.0 - smoothstep(0.0, 0.035, diff));
-        col = base + (wp - base) * mask;
+        col = base + (wp * 0.80 - base) * mask;
     }
 
     let line = 0.5 + 0.5 * sin(in.pos.y * 3.14159);

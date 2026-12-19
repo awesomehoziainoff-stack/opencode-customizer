@@ -1,6 +1,6 @@
-﻿id = "oc-customizer"
+id = "oc-customizer"
 name = "OpenCode Customizer"
-version = "2.2.0"
+version = "2.2.1"
 contract = "1.22"
 description = "РљР°СЃС‚РѕРјР°Р№Р·РµСЂ OpenCode Desktop: РєР°СЃС‚РѕРјРЅС‹Рµ РѕР±РѕРё, СЌС„С„РµРєС‚С‹ (CRT, Р·РµСЂРЅРѕ, РІРёРЅСЊРµС‚РєР°), С†РІРµС‚РѕРІС‹Рµ С‚РµРјС‹, РїР°РЅРµР»СЊ, РЅР°СЃС‚СЂРѕР№РєРё Рё РїР»Р°РІР°СЋС‰РµРµ РѕРєРЅРѕ."
 entry = "init.js"

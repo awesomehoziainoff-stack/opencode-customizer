@@ -1,4 +1,4 @@
-# 🎨 OpenCode Customizer 2.2
+# 🎨 OpenCode Customizer 2.2.1
 
 **GitHub:** https://github.com/awesomehoziainoff-stack/opencode-customizer · **Скачать:** https://github.com/awesomehoziainoff-stack/opencode-customizer/releases/latest
 
@@ -32,7 +32,7 @@
 
 ## Установка
 
-1. Скачай архив `OpenCode-Customizer-v2.2.0.zip` из раздела **Releases** (или папку репозитория) и распакуй в любое место.
+1. Скачай архив `OpenCode-Customizer-v2.2.1.zip` из раздела **Releases** (или папку репозитория) и распакуй в любое место.
 2. Запусти **`Install.cmd`** двойным кликом. Node.js не нужен.
 3. Установщик скопирует плагин в `%USERPROFILE%\.config\opencode\plugins\oc-customizer\` (твои файлы в `wallpapers\` сохраняются).
 4. Если OpenCode Desktop был запущен — закрой и заново открой его. Если приложение спросит про плагин — подтверди.
