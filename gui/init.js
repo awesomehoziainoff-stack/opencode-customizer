@@ -8,9 +8,30 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const DEFAULTS = {
-  fx: { enabled: true, crt: 0.35, grain: 0.18, vignette: 0.28 },
+  fx: { enabled: true, crt: 0.35, grain: 0.18, vignette: 0.28, wallpaper: 0.85, wallpaperPreset: "custom" },
   appearance: { titlebar: true, sidebarSection: true },
 };
+
+const WALLPAPER_OPTIONS = [
+  { value: "off", label: "Выключены" },
+  { value: "neon", label: "Неон (фиолетовый)" },
+  { value: "sunset", label: "Закат (тёплый)" },
+  { value: "custom", label: "Своя картинка (wallpapers/wallpaper.jpg)" },
+];
+
+function parseRgb01(hex) {
+  const out = [0, 0, 0];
+  try {
+    const s = String(hex || "").trim();
+    const h = s.charAt(0) === "#" ? s.slice(1) : s;
+    if (h.length >= 6) {
+      out[0] = parseInt(h.slice(0, 2), 16) / 255;
+      out[1] = parseInt(h.slice(2, 4), 16) / 255;
+      out[2] = parseInt(h.slice(4, 6), 16) / 255;
+    }
+  } catch (e) {}
+  return out;
+}
 
 function palette(neutral, ink, primary, success, warning, error, info, accent, interactive, diffAdd, diffDelete) {
   return {
@@ -73,6 +94,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const Theme = ctx.GetService("Theme");
   const Windows = ctx.GetService("Windows");
   const Shaders = ctx.GetService("Shaders");
+  const Images = ctx.GetService("Images");
+  const Toast = ctx.GetService("Toast");
 
   const changed = ctx.CreateSignal();
   const store = Store.Value("settings", DEFAULTS);
@@ -84,6 +107,10 @@ module.exports = plugin.defineWindow((ctx) => {
     fx.crt = clamp01(fx.crt, DEFAULTS.fx.crt);
     fx.grain = clamp01(fx.grain, DEFAULTS.fx.grain);
     fx.vignette = clamp01(fx.vignette, DEFAULTS.fx.vignette);
+    fx.wallpaper = clamp01(fx.wallpaper, DEFAULTS.fx.wallpaper);
+    let presetOk = false;
+    for (let i = 0; i < WALLPAPER_OPTIONS.length; i++) if (WALLPAPER_OPTIONS[i].value === fx.wallpaperPreset) presetOk = true;
+    if (!presetOk) fx.wallpaperPreset = "off";
     fx.enabled = fx.enabled !== false;
     appearance.titlebar = appearance.titlebar !== false;
     appearance.sidebarSection = appearance.sidebarSection !== false;
@@ -92,12 +119,13 @@ module.exports = plugin.defineWindow((ctx) => {
 
   let shaderId = null;
   let uniformId = null;
+  let transparentId = null;
   let attachments = [];
   let attachedKey = null;
-  let fxOn = false;
 
   try { shaderId = Shaders.Load("customizer.wgsl"); } catch (e) { console.warn("[oc-customizer] shader load failed: " + e); }
-  try { if (shaderId) uniformId = Shaders.Uniforms([0.35, 0.18, 0.28]); } catch (e) { console.warn("[oc-customizer] uniforms failed: " + e); }
+  try { if (shaderId) uniformId = Shaders.Uniforms([0.35, 0.18, 0.28, 0, 0, 0, 0]); } catch (e) { console.warn("[oc-customizer] uniforms failed: " + e); }
+  try { transparentId = Images.FromRgba(new Uint8Array([0, 0, 0, 0]), 1, 1); } catch (e) { transparentId = null; }
 
   function withdrawAttachments() {
     for (let i = 0; i < attachments.length; i++) {
@@ -106,44 +134,88 @@ module.exports = plugin.defineWindow((ctx) => {
     attachments = [];
   }
 
-  function reattach(params) {
+  function bgColor() {
+    let hex = "#101010";
+    try { hex = Theme.Resolve("bg-base"); } catch (e) {}
+    return parseRgb01(hex);
+  }
+
+  function wallpaperTex(preset) {
+    if (preset === "off") return transparentId;
+    const rel = preset === "custom" ? "wallpapers/wallpaper.jpg" : "wallpapers/" + preset + ".svg";
+    try {
+      const id = Images.Load(rel, { maxSize: 2560 });
+      return id || transparentId;
+    } catch (e) {
+      return transparentId;
+    }
+  }
+
+  function currentParams() {
+    const fx = read().fx;
+    const wpOn = fx.wallpaperPreset !== "off" && fx.wallpaper > 0;
+    const bg = bgColor();
+    const params = [
+      fx.enabled ? fx.crt : 0,
+      fx.enabled ? fx.grain : 0,
+      fx.enabled ? fx.vignette : 0,
+      wpOn ? fx.wallpaper : 0,
+      bg[0], bg[1], bg[2],
+      0,
+    ];
+    let any = wpOn;
+    if (fx.enabled && (fx.crt > 0 || fx.grain > 0 || fx.vignette > 0)) any = true;
+    return { any: any, wpOn: wpOn, key: wpOn ? fx.wallpaperPreset : "none", params: params };
+  }
+
+  function reattach() {
     withdrawAttachments();
+    const info = currentParams();
+    if (!info.any) return;
+    let tex = transparentId;
+    if (info.wpOn) tex = wallpaperTex(info.key);
     const targets = ["content", "sidebar", "timeline"];
     for (let i = 0; i < targets.length; i++) {
       try {
-        const spec = { shader: shaderId, clock: false, order: 0 };
+        const spec = { shader: shaderId, textures: tex ? [tex] : [], clock: false, order: 0 };
         if (uniformId) spec.uniformId = uniformId;
-        else spec.uniforms = params;
+        else spec.uniforms = info.params;
         attachments.push(Shaders.SetWindowShader(targets[i], spec));
       } catch (e) {
         console.warn("[oc-customizer] attach failed: " + e);
       }
     }
     if (uniformId) {
-      try { Shaders.SetUniforms(uniformId, params); } catch (e) {}
+      try { Shaders.SetUniforms(uniformId, info.params); } catch (e) {}
+    }
+    attachedKey = info.key;
+    if (info.wpOn && tex && tex !== transparentId) {
+      const presetAtCall = info.key;
+      task.delay(1.8, () => {
+        try {
+          const st = Images.State(tex);
+          if (st && st.status === "failed" && read().fx.wallpaperPreset === presetAtCall) {
+            Toast.Info("OpenCode Customizer", "Не удалось загрузить обои. Для своей картинки положи файл wallpapers/wallpaper.jpg в папку плагина.");
+            write((n) => { if (n.fx.wallpaperPreset === presetAtCall) n.fx.wallpaperPreset = "off"; });
+          }
+        } catch (e) {}
+      });
     }
   }
 
   function applyEffects() {
     if (!shaderId || !uniformId) return;
-    const fx = read().fx;
-    const params = [
-      fx.enabled ? fx.crt : 0,
-      fx.enabled ? fx.grain : 0,
-      fx.enabled ? fx.vignette : 0,
-    ];
-    const any = params[0] > 0 || params[1] > 0 || params[2] > 0;
-    if (!any) {
+    const info = currentParams();
+    if (!info.any) {
       withdrawAttachments();
-      attachedKey = "off";
+      attachedKey = "none";
       return;
     }
-    if (attachments.length > 0 && attachedKey === "on") {
-      try { Shaders.SetUniforms(uniformId, params); } catch (e) {}
+    if (attachments.length > 0 && attachedKey === info.key) {
+      try { Shaders.SetUniforms(uniformId, info.params); } catch (e) {}
       return;
     }
-    attachedKey = "on";
-    reattach(params);
+    reattach();
   }
 
   let titlebarHandle = null;
@@ -215,6 +287,24 @@ module.exports = plugin.defineWindow((ctx) => {
           { id: "oc-customizer-vignette", title: "Виньетка", description: "Затемнение краёв окна" },
           ui.slider({ value: fx.vignette, min: 0, max: 1, step: 0.01, showValue: true, w: 150, onChange: onSlider((n, v) => { n.fx.vignette = clamp01(v, n.fx.vignette); }) })
         ),
+        ui.settingsRow(
+          { id: "oc-customizer-wallpaper", title: "Обои", description: "Картинка за интерфейсом — проявляется на месте фона темы" },
+          ui.select({
+            value: fx.wallpaperPreset,
+            options: WALLPAPER_OPTIONS,
+            onChange: view.Handler((ev) => write((n) => {
+              const v = ev.value || "off";
+              let valid = false;
+              for (let i = 0; i < WALLPAPER_OPTIONS.length; i++) if (WALLPAPER_OPTIONS[i].value === v) valid = true;
+              n.fx.wallpaperPreset = valid ? v : "off";
+              if (n.fx.wallpaperPreset !== "off" && n.fx.wallpaper <= 0) n.fx.wallpaper = 0.85;
+            })),
+          })
+        ),
+        ui.settingsRow(
+          { id: "oc-customizer-wallpaper-strength", title: "Сила обоев", description: "0 — выключено, 1 — полностью" },
+          ui.slider({ value: fx.wallpaper, min: 0, max: 1, step: 0.01, showValue: true, w: 150, onChange: onSlider((n, v) => { n.fx.wallpaper = clamp01(v, n.fx.wallpaper); }) })
+        ),
       ];
 
       const lookRows = [
@@ -259,6 +349,8 @@ module.exports = plugin.defineWindow((ctx) => {
             n.fx.crt = 0;
             n.fx.grain = 0;
             n.fx.vignette = 0;
+            n.fx.wallpaper = 0;
+            n.fx.wallpaperPreset = "off";
           })),
         }),
       ]);
@@ -419,7 +511,10 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    // Первичное применение эффектов
+    // Пересчитывать цвет фона при смене темы/схемы
+    try { Theme.Changed.Connect(() => { applyEffects(); }); } catch (e) {}
+
+    // Первичное применение эффектов и обоев
     applyEffects();
   } catch (err) {
     console.error("[oc-customizer] setup failed: " + (err && err.stack ? err.stack : err));

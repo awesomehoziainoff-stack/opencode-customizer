@@ -92,7 +92,7 @@ function Invoke-Install {
     Say 'Что дальше:' Cyan
     Say '  • Запусти OpenCode Desktop.'
     Say '  • Если приложение спросит, включить ли OpenCode Customizer, — подтверди.'
-    Say '  • В заголовке окна появится кнопка «Customizer» (или нажми Alt+C): панель с эффектами и темами.'
+    Say '  • В заголовке окна появится кнопка «Customizer» (или нажми Alt+C): панель с обоями, эффектами и темами.'
     Say '  • Настройки: Settings → Customizer; темы: Settings → Appearance → «Customizer: …».'
     if ($exe) {
       try { Start-Process -FilePath $exe | Out-Null; Say 'Запускаю OpenCode Desktop…' Cyan } catch { }
