@@ -1,8 +1,8 @@
 "use strict";
 
-// OpenCode Customizer 2.0 — официальный GUI-плагин для OpenCode Desktop (Rune, contract 1.22).
-// Эффекты (CRT-полосы / зерно / виньетка) через WGSL-шейдер, цветовые темы, панель,
-// страница настроек, плавающее окно и команды. Работает без патчинга файлов приложения.
+// OpenCode Customizer 2.2 — официальный GUI-плагин для OpenCode Desktop (Rune, contract 1.22).
+// Обои (WGSL-шейдер + t_tex0), эффекты CRT / зерно / виньетка, цветовые темы, панель с вкладками,
+// страница настроек, плавающее окно и команды. Без патчинга файлов приложения.
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
@@ -13,25 +13,18 @@ const DEFAULTS = {
 };
 
 const WALLPAPER_OPTIONS = [
-  { value: "off", label: "Выключены" },
-  { value: "neon", label: "Неон (фиолетовый)" },
-  { value: "sunset", label: "Закат (тёплый)" },
-  { value: "custom", label: "Своя картинка (wallpapers/wallpaper.jpg)" },
+  { value: "off", label: "Выключены", short: "Выкл" },
+  { value: "neon", label: "Неон (фиолетовый)", short: "Неон" },
+  { value: "sunset", label: "Закат (тёплый)", short: "Закат" },
+  { value: "custom", label: "Своя картинка (wallpapers/wallpaper.jpg)", short: "Своя" },
 ];
 
-function parseRgb01(hex) {
-  const out = [0, 0, 0];
-  try {
-    const s = String(hex || "").trim();
-    const h = s.charAt(0) === "#" ? s.slice(1) : s;
-    if (h.length >= 6) {
-      out[0] = parseInt(h.slice(0, 2), 16) / 255;
-      out[1] = parseInt(h.slice(2, 4), 16) / 255;
-      out[2] = parseInt(h.slice(4, 6), 16) / 255;
-    }
-  } catch (e) {}
-  return out;
-}
+const EFFECT_PRESETS = [
+  { id: "clean", label: "Чисто", crt: 0, grain: 0, vignette: 0 },
+  { id: "soft", label: "Мягкий", crt: 0.12, grain: 0.08, vignette: 0.2 },
+  { id: "crt", label: "CRT", crt: 0.55, grain: 0.12, vignette: 0.35 },
+  { id: "film", label: "Кино", crt: 0, grain: 0.35, vignette: 0.55 },
+];
 
 function palette(neutral, ink, primary, success, warning, error, info, accent, interactive, diffAdd, diffDelete) {
   return {
@@ -88,6 +81,27 @@ function readNumber(ev, fallback) {
   return fallback;
 }
 
+function parseRgb01(hex) {
+  const out = [0, 0, 0];
+  try {
+    const s = String(hex || "").trim();
+    const h = s.charAt(0) === "#" ? s.slice(1) : s;
+    if (h.length >= 6) {
+      out[0] = parseInt(h.slice(0, 2), 16) / 255;
+      out[1] = parseInt(h.slice(2, 4), 16) / 255;
+      out[2] = parseInt(h.slice(4, 6), 16) / 255;
+    }
+  } catch (e) {}
+  return out;
+}
+
+const TABS = [
+  { id: "wallpaper", label: "Обои" },
+  { id: "effects", label: "Эффекты" },
+  { id: "theme", label: "Тема" },
+  { id: "windows", label: "Окна" },
+];
+
 module.exports = plugin.defineWindow((ctx) => {
   const Store = ctx.GetService("Store");
   const Layout = ctx.GetService("Layout");
@@ -99,6 +113,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal();
   const store = Store.Value("settings", DEFAULTS);
+  let activeTab = "wallpaper";
 
   function read() {
     const raw = store.Get() || {};
@@ -116,6 +131,8 @@ module.exports = plugin.defineWindow((ctx) => {
     appearance.sidebarSection = appearance.sidebarSection !== false;
     return { fx: fx, appearance: appearance };
   }
+
+  /* ------------------------------------------------------------ shaders & wallpaper engine */
 
   let shaderId = null;
   let uniformId = null;
@@ -140,9 +157,16 @@ module.exports = plugin.defineWindow((ctx) => {
     return parseRgb01(hex);
   }
 
+  function wallpaperRel(preset) {
+    if (preset === "custom") return "wallpapers/wallpaper.jpg";
+    if (preset === "neon") return "wallpapers/neon.svg";
+    if (preset === "sunset") return "wallpapers/sunset.svg";
+    return null;
+  }
+
   function wallpaperTex(preset) {
-    if (preset === "off") return transparentId;
-    const rel = preset === "custom" ? "wallpapers/wallpaper.jpg" : "wallpapers/" + preset + ".svg";
+    const rel = wallpaperRel(preset);
+    if (!rel) return transparentId;
     try {
       const id = Images.Load(rel, { maxSize: 2560 });
       return id || transparentId;
@@ -218,6 +242,8 @@ module.exports = plugin.defineWindow((ctx) => {
     reattach();
   }
 
+  /* ------------------------------------------------------------ actions */
+
   let titlebarHandle = null;
 
   function write(mutator) {
@@ -232,7 +258,7 @@ module.exports = plugin.defineWindow((ctx) => {
   function toggleFloat() {
     try {
       if (Windows.IsOpen("float")) Windows.Close("float");
-      else Windows.Open("float", { title: "OpenCode Customizer", width: 380, height: 520 });
+      else Windows.Open("float", { title: "OpenCode Customizer", width: 400, height: 560 });
     } catch (e) {
       console.warn("[oc-customizer] window error: " + e);
     }
@@ -250,29 +276,99 @@ module.exports = plugin.defineWindow((ctx) => {
     } catch (e) { return ""; }
   }
 
-  function shaderLine() {
-    if (!shaderId) return "Шейдер эффектов недоступен на этой платформе или сборке.";
+  function shaderStatus() {
+    if (!shaderId) return { text: "Шейдер эффектов недоступен на этой сборке.", variant: "warning" };
     let st = "missing";
     try { st = Shaders.Status(shaderId); } catch (e) {}
-    if (st === "failed") return "Шейдер эффектов не скомпилировался на этом GPU — эффекты отключены, интерфейс работает как обычно.";
-    if (st === "pending") return "Шейдер эффектов компилируется…";
-    return "Шейдер эффектов: " + st;
+    if (st === "failed") return { text: "Шейдер не скомпилировался на этом GPU — эффекты отключены.", variant: "danger" };
+    if (st === "pending") return { text: "Шейдер компилируется…", variant: "subtle" };
+    return { text: "Шейдер готов", variant: "success" };
   }
 
-  function buildControls(view, memoKey) {
-    const scheme = safeScheme();
-    const tName = themeLabel();
-    const sLine = shaderLine();
-    return view.Memo(memoKey, String(changed.Version()) + "|" + scheme + "|" + tName + "|" + sLine, () => {
-      const s = read();
-      const fx = s.fx;
-      const app = s.appearance;
-      const onSwitch = (setter) => view.Handler((ev) => write((n) => setter(n, !!ev.checked)));
-      const onSlider = (setter) => view.Handler((ev) => write((n) => setter(n, readNumber(ev, 0))));
+  /* ------------------------------------------------------------ tabs UI */
 
-      const fxRows = [
+  function renderWallpaperTab(view, fx, onSlider) {
+    const rel = wallpaperRel(fx.wallpaperPreset);
+    const presetButtons = [];
+    for (let i = 0; i < WALLPAPER_OPTIONS.length; i++) {
+      const o = WALLPAPER_OPTIONS[i];
+      presetButtons.push(ui.button({
+        key: "oc-wp-" + o.value,
+        text: o.short,
+        size: "small",
+        pressed: fx.wallpaperPreset === o.value,
+        onPress: view.Handler(() => write((n) => {
+          n.fx.wallpaperPreset = o.value;
+          if (o.value !== "off" && n.fx.wallpaper <= 0) n.fx.wallpaper = 0.85;
+        })),
+      }));
+    }
+
+    const preview = rel
+      ? ui.image(
+          { key: "oc-wp-preview", src: rel, w: "full", h: 132, fit: "cover", radius: 12, placeholder: "surface-1" },
+          ui.col({ w: "full", h: "full", center: true, gap: 4, fill: "surface-1", radius: 12 }, [
+            ui.text("Картинка не найдена", { size: 12, color: "text-weak" }),
+            ui.text("положи JPG в wallpapers/wallpaper.jpg", { size: 11, color: "text-weaker" }),
+          ])
+        )
+      : ui.box({ w: "full", h: 132, radius: 12, fill: "surface-1", border: "border-weak", center: true }, [
+          ui.col({ gap: 6, align: "center" }, [
+            ui.icon("appearance", { size: 22, color: "text-weaker" }),
+            ui.text("Обои выключены", { size: 12, color: "text-weak" }),
+            ui.text("Выбери пресет или свою картинку ниже", { size: 11, color: "text-weaker" }),
+          ]),
+        ]);
+
+    const notes = [];
+    if (fx.wallpaperPreset === "custom") {
+      notes.push(ui.text("Файл: %USERPROFILE%\\.config\\opencode\\plugins\\oc-customizer\\wallpapers\\wallpaper.jpg", { size: 11, color: "text-weak", wrap: true }));
+      notes.push(ui.text("Замени этот файл своей картинкой (JPG, 1920×1080+) и перезапусти OpenCode.", { size: 11, color: "text-weaker", wrap: true }));
+    } else if (fx.wallpaperPreset !== "off") {
+      notes.push(ui.text("Встроенный пресет из папки wallpapers. Свою картинку можно выбрать кнопкой «Своя».", { size: 11, color: "text-weaker", wrap: true }));
+    }
+
+    return ui.col({ gap: 12, w: "full" }, [
+      preview,
+      ui.row({ gap: 6, wrap: true }, presetButtons),
+      ui.settingsList({ title: "Обои" }, [
         ui.settingsRow(
-          { id: "oc-customizer-fx-on", title: "Эффекты включены", description: "CRT-полосы, зерно и виньетка поверх контента и сайдбара" },
+          { id: "oc-customizer-wallpaper-strength", title: "Сила обоев", description: "0 — выключено, 1 — полностью" },
+          ui.slider({ value: fx.wallpaper, min: 0, max: 1, step: 0.01, showValue: true, w: 150, disabled: fx.wallpaperPreset === "off", onChange: onSlider((n, v) => { n.fx.wallpaper = clamp01(v, n.fx.wallpaper); }) })
+        ),
+      ]),
+    ].concat(notes));
+  }
+
+  function renderEffectsTab(view, fx, onSwitch, onSlider) {
+    const presetButtons = [];
+    for (let i = 0; i < EFFECT_PRESETS.length; i++) {
+      const p = EFFECT_PRESETS[i];
+      const active = Math.abs((fx.crt || 0) - p.crt) < 0.006 && Math.abs((fx.grain || 0) - p.grain) < 0.006 && Math.abs((fx.vignette || 0) - p.vignette) < 0.006;
+      presetButtons.push(ui.button({
+        key: "oc-fx-" + p.id,
+        text: p.label,
+        size: "small",
+        pressed: active,
+        onPress: view.Handler(() => write((n) => {
+          n.fx.enabled = true;
+          n.fx.crt = p.crt;
+          n.fx.grain = p.grain;
+          n.fx.vignette = p.vignette;
+        })),
+      }));
+    }
+
+    return ui.col({ gap: 12, w: "full" }, [
+      ui.settingsList({ title: "Быстрые пресеты" }, [
+        ui.settingsRow(
+          { id: "oc-customizer-fx-presets", title: "Пресеты эффектов", description: "Одним нажатием задать набор и интенсивность" },
+          ui.row({ gap: 6, wrap: true }, presetButtons)
+        ),
+      ]),
+      ui.settingsList({ title: "Эффекты" }, [
+        ui.settingsRow(
+          { id: "oc-customizer-fx-on", title: "Эффекты включены", description: "Общий выключатель для CRT, зерна и виньетки" },
           ui.switch({ checked: fx.enabled, onChange: onSwitch((n, v) => { n.fx.enabled = v; }) })
         ),
         ui.settingsRow(
@@ -287,81 +383,146 @@ module.exports = plugin.defineWindow((ctx) => {
           { id: "oc-customizer-vignette", title: "Виньетка", description: "Затемнение краёв окна" },
           ui.slider({ value: fx.vignette, min: 0, max: 1, step: 0.01, showValue: true, w: 150, onChange: onSlider((n, v) => { n.fx.vignette = clamp01(v, n.fx.vignette); }) })
         ),
-        ui.settingsRow(
-          { id: "oc-customizer-wallpaper", title: "Обои", description: "Картинка за интерфейсом — проявляется на месте фона темы" },
-          ui.select({
-            value: fx.wallpaperPreset,
-            options: WALLPAPER_OPTIONS,
-            onChange: view.Handler((ev) => write((n) => {
-              const v = ev.value || "off";
-              let valid = false;
-              for (let i = 0; i < WALLPAPER_OPTIONS.length; i++) if (WALLPAPER_OPTIONS[i].value === v) valid = true;
-              n.fx.wallpaperPreset = valid ? v : "off";
-              if (n.fx.wallpaperPreset !== "off" && n.fx.wallpaper <= 0) n.fx.wallpaper = 0.85;
-            })),
-          })
-        ),
-        ui.settingsRow(
-          { id: "oc-customizer-wallpaper-strength", title: "Сила обоев", description: "0 — выключено, 1 — полностью" },
-          ui.slider({ value: fx.wallpaper, min: 0, max: 1, step: 0.01, showValue: true, w: 150, onChange: onSlider((n, v) => { n.fx.wallpaper = clamp01(v, n.fx.wallpaper); }) })
-        ),
-      ];
+      ]),
+    ]);
+  }
 
-      const lookRows = [
-        ui.settingsRow(
-          { id: "oc-customizer-titlebar", title: "Кнопка Customizer в заголовке", description: "Быстрый доступ к панели (Alt+C)" },
-          ui.switch({ checked: app.titlebar, onChange: onSwitch((n, v) => { n.appearance.titlebar = v; }) })
-        ),
-        ui.settingsRow(
-          { id: "oc-customizer-sidebar", title: "Секция в боковой панели", description: "Блок Customizer в левом сайдбаре" },
-          ui.switch({ checked: app.sidebarSection, onChange: onSwitch((n, v) => { n.appearance.sidebarSection = v; }) })
-        ),
-      ];
-
-      const themeRows = [
-        ui.settingsRow(
-          { id: "oc-customizer-scheme", title: "Цветовая схема", description: "Светлая, тёмная или как в системе" },
-          ui.select({
-            value: scheme,
-            options: [
-              { value: "system", label: "Как в системе" },
-              { value: "light", label: "Светлая" },
-              { value: "dark", label: "Тёмная" },
-            ],
-            onChange: view.Handler((ev) => {
-              try { Theme.SetScheme(ev.value || "system"); } catch (e) {}
-              changed.Fire();
-            }),
-          })
-        ),
-      ];
-
-      const actions = ui.row({ gap: 8, wrap: true }, [
-        ui.button({ key: "oc-customizer-btn-float", text: "Плавающее окно", icon: "window", size: "small", onPress: view.Handler(() => toggleFloat()) }),
-        ui.button({ key: "oc-customizer-btn-settings", text: "Настройки", icon: "settings", size: "small", onPress: view.Handler(() => { try { Layout.OpenSettings("customizer"); } catch (e) {} }) }),
-        ui.button({
-          key: "oc-customizer-btn-reset",
-          text: "Сбросить эффекты",
-          icon: "trash",
-          size: "small",
-          onPress: view.Handler(() => write((n) => {
-            n.fx.enabled = true;
-            n.fx.crt = 0;
-            n.fx.grain = 0;
-            n.fx.vignette = 0;
-            n.fx.wallpaper = 0;
-            n.fx.wallpaperPreset = "off";
-          })),
+  function renderThemeTab(view, scheme, tName) {
+    const schemes = [
+      { value: "system", label: "Как в системе" },
+      { value: "light", label: "Светлая" },
+      { value: "dark", label: "Тёмная" },
+    ];
+    const schemeButtons = [];
+    for (let i = 0; i < schemes.length; i++) {
+      const sc = schemes[i];
+      schemeButtons.push(ui.button({
+        key: "oc-scheme-" + sc.value,
+        text: sc.label,
+        size: "small",
+        pressed: scheme === sc.value,
+        onPress: view.Handler(() => {
+          try { Theme.SetScheme(sc.value); } catch (e) {}
+          changed.Fire();
         }),
-      ]);
+      }));
+    }
+    const themeBadges = [];
+    for (let i = 0; i < THEMES.length; i++) {
+      const nm = THEMES[i].name.replace("Customizer: ", "");
+      themeBadges.push(ui.badge({ key: "oc-theme-" + THEMES[i].id, text: nm, variant: "accent" }));
+    }
+    return ui.col({ gap: 12, w: "full" }, [
+      ui.settingsList({ title: "Цветовая схема" }, [
+        ui.settingsRow(
+          { id: "oc-customizer-scheme", title: "Схема приложения", description: "Сейчас: " + (scheme === "dark" ? "тёмная" : scheme === "light" ? "светлая" : "как в системе") },
+          ui.row({ gap: 6, wrap: true }, schemeButtons)
+        ),
+        ui.settingsRow(
+          { id: "oc-customizer-theme-current", title: "Активная тема", description: "Тема оформления OpenCode" },
+          ui.badge({ text: tName || "—", variant: "subtle" })
+        ),
+      ]),
+      ui.settingsList({ title: "Темы Customizer" }, [
+        ui.settingsRow(
+          { id: "oc-customizer-themes", title: "5 готовых тем", description: "Выбери в Settings → Appearance → Customizer: …" },
+          ui.row({ gap: 6, wrap: true }, themeBadges)
+        ),
+        ui.settingsRow(
+          { id: "oc-customizer-open-appearance", title: "Открыть настройки", description: "Settings → Appearance" },
+          ui.button({ text: "Открыть", icon: "settings", size: "small", onPress: view.Handler(() => { try { Layout.OpenSettings(); } catch (e) {} }) })
+        ),
+      ]),
+    ]);
+  }
 
-      return ui.col({ gap: 14, w: "full" }, [
-        ui.settingsList({ title: "Эффекты" }, fxRows),
-        ui.settingsList({ title: "Внешний вид" }, lookRows),
-        ui.settingsList({ title: "Тема" }, themeRows),
-        ui.text("Темы кастомайзера — в Settings → Appearance, ищи «Customizer». Сейчас: " + (tName || "—"), { size: 11, color: "text-weak", wrap: true }),
-        actions,
-        ui.text(sLine, { size: 11, color: "text-weaker", wrap: true }),
+  function renderWindowsTab(view, app, onSwitch, ctxKind, floatOpen) {
+    const actions = [
+      ui.button({
+        key: "oc-win-float",
+        text: floatOpen ? "Закрыть плавающее окно" : "Плавающее окно",
+        icon: "window",
+        size: "small",
+        pressed: floatOpen,
+        onPress: view.Handler(() => toggleFloat()),
+      }),
+      ui.button({ key: "oc-win-settings", text: "Настройки", icon: "settings", size: "small", onPress: view.Handler(() => { try { Layout.OpenSettings("customizer"); } catch (e) {} }) }),
+    ];
+    if (ctxKind !== "settings") {
+      actions.push(ui.button({ key: "oc-win-hide", text: "Скрыть панель", icon: "eye", size: "small", onPress: view.Handler(() => { try { Layout.HidePanel("oc-customizer:studio"); } catch (e) {} }) }));
+      actions.push(ui.button({ key: "oc-win-close", text: "Закрыть вкладку", icon: "close", size: "small", onPress: view.Handler(() => { try { Layout.ClosePanel("oc-customizer:studio"); } catch (e) {} }) }));
+    } else {
+      actions.push(ui.button({ key: "oc-win-panel", text: "Открыть панель", icon: "appearance", size: "small", onPress: view.Handler(() => { try { Layout.OpenPanel("studio"); } catch (e) {} }) }));
+    }
+    const rows = [
+      ui.settingsRow(
+        { id: "oc-customizer-titlebar", title: "Кнопка Customizer в заголовке", description: "Быстрый доступ к панели (Alt+C)" },
+        ui.switch({ checked: app.titlebar, onChange: onSwitch((n, v) => { n.appearance.titlebar = v; }) })
+      ),
+      ui.settingsRow(
+        { id: "oc-customizer-sidebar", title: "Секция в боковой панели", description: "Блок Customizer в левом сайдбаре" },
+        ui.switch({ checked: app.sidebarSection, onChange: onSwitch((n, v) => { n.appearance.sidebarSection = v; }) })
+      ),
+    ];
+    return ui.col({ gap: 12, w: "full" }, [
+      ui.settingsList({ title: "Интерфейс" }, rows),
+      ui.settingsList({ title: "Окна и панели" }, [
+        ui.settingsRow(
+          { id: "oc-customizer-windows", title: "Окна кастомайзера", description: "Плавающее окно перетаскивается за заголовок, меняется в размере и закрепляется поверх других окон" },
+          ui.row({ gap: 6, wrap: true }, actions)
+        ),
+      ]),
+    ]);
+  }
+
+  function buildStudio(view, memoKey, ctxKind) {
+    const scheme = safeScheme();
+    const tName = themeLabel();
+    const sh = shaderStatus();
+    let floatOpen = false;
+    try { floatOpen = !!Windows.IsOpen("float"); } catch (e) {}
+    const version = String(changed.Version()) + "|" + scheme + "|" + tName + "|" + sh.text + "|" + activeTab + "|" + (floatOpen ? "1" : "0") + "|" + ctxKind;
+    return view.Memo(memoKey, version, () => {
+      const s = read();
+      const fx = s.fx;
+      const app = s.appearance;
+      const onSwitch = (setter) => view.Handler((ev) => write((n) => setter(n, !!ev.checked)));
+      const onSlider = (setter) => view.Handler((ev) => write((n) => setter(n, readNumber(ev, 0))));
+
+      let tab = activeTab;
+      const tabIds = ["wallpaper", "effects", "theme", "windows"];
+      if (tabIds.indexOf(tab) < 0) tab = "wallpaper";
+
+      let body;
+      if (tab === "wallpaper") body = renderWallpaperTab(view, fx, onSlider);
+      else if (tab === "effects") body = renderEffectsTab(view, fx, onSwitch, onSlider);
+      else if (tab === "theme") body = renderThemeTab(view, scheme, tName);
+      else body = renderWindowsTab(view, app, onSwitch, ctxKind, floatOpen);
+
+      const tabsNode = ui.tabs({
+        key: "oc-studio-tabs",
+        items: TABS,
+        value: tab,
+        variant: "pill",
+        onChange: view.Handler((ev) => {
+          const v = ev && ev.value ? String(ev.value) : "wallpaper";
+          if (v !== activeTab) {
+            activeTab = v;
+            changed.Fire();
+          }
+        }),
+      });
+
+      return ui.col({ gap: 12, w: "full" }, [
+        ui.row({ gap: 8, align: "center", wrap: true }, [
+          ui.icon("appearance", { size: 18, color: "text-strong" }),
+          ui.text("OpenCode Customizer", { size: 16, weight: "semibold", color: "text-strong" }),
+          ui.badge({ text: "v2.2", variant: "accent" }),
+          ui.badge({ text: sh.text, variant: sh.variant }),
+        ]),
+        ui.text("Выбери раздел и настрой под себя — изменения применяются сразу и сохраняются автоматически.", { size: 12, color: "text-weak", wrap: true }),
+        tabsNode,
+        ui.col({ gap: 12, w: "full", pt: 2 }, [body]),
       ]);
     });
   }
@@ -371,15 +532,10 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddSettingsPage({
       id: "customizer",
       title: "Customizer",
-      description: "Эффекты, внешний вид и плавающее окно кастомайзера.",
+      description: "Обои, эффекты, темы и окна кастомайзера.",
       icon: "appearance",
-      render: (view) => ui.col({ gap: 14, w: "full", maxW: 760 }, [
-        ui.row({ gap: 8, align: "center" }, [
-          ui.icon("appearance", { size: 18 }),
-          ui.text("OpenCode Customizer", { size: 16, weight: "semibold", color: "text-strong" }),
-        ]),
-        ui.text("Всё меняется на лету и сохраняется автоматически. Плавающее окно можно перетаскивать и закреплять поверх других окон.", { size: 12, color: "text-weak", wrap: true }),
-        buildControls(view, "oc-customizer-settings"),
+      render: (view) => ui.col({ gap: 14, w: "full", maxW: 680 }, [
+        buildStudio(view, "oc-studio-settings", "settings"),
       ]),
     });
 
@@ -387,21 +543,14 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddPanel({
       id: "studio",
       title: "Customizer",
-      description: "Эффекты и окна кастомайзера",
+      description: "Обои, эффекты и окна кастомайзера",
       icon: "appearance",
       order: 40,
-      width: 380,
+      width: 420,
       mobile: { title: "Customizer", order: 30, kind: "menu", icon: "appearance" },
-      render: (view) => ui.col({ gap: 12, pad: 14, w: "full", h: "full", scrollY: true }, [
-        ui.row({ gap: 8, align: "center" }, [
-          ui.icon("appearance", { size: 16 }),
-          ui.text("OpenCode Customizer", { size: 15, weight: "semibold", color: "text-strong" }),
-        ]),
-        ui.text("Панель можно скрыть или закрыть в любой момент — кнопка в заголовке и команда Customizer вернут её обратно.", { size: 12, color: "text-weak", wrap: true }),
-        buildControls(view, "oc-customizer-panel"),
-        ui.row({ gap: 8, wrap: true }, [
-          ui.button({ key: "oc-customizer-hide", text: "Скрыть панель", icon: "eye", size: "small", onPress: view.Handler(() => { try { Layout.HidePanel("oc-customizer:studio"); } catch (e) {} }) }),
-          ui.button({ key: "oc-customizer-close", text: "Закрыть вкладку", icon: "close", size: "small", onPress: view.Handler(() => { try { Layout.ClosePanel("oc-customizer:studio"); } catch (e) {} }) }),
+      render: (view) => ui.col({ gap: 12, pad: 14, w: "full", h: "full", scrollY: true, fill: "bg-base" }, [
+        ui.col({ gap: 12, w: "full", maxW: 560 }, [
+          buildStudio(view, "oc-studio-panel", "panel"),
         ]),
       ]),
     });
@@ -415,7 +564,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!read().appearance.sidebarSection) return null;
         return ui.col({ gap: 6, px: 10, py: 8 }, [
           ui.text("OpenCode Customizer", { size: 12, weight: "semibold", color: "text-strong" }),
-          ui.text("Эффекты, темы и плавающее окно", { size: 11, color: "text-weak" }),
+          ui.text("Обои, эффекты, темы и плавающее окно", { size: 11, color: "text-weak" }),
           ui.button({ key: "oc-customizer-sidebar-open", text: "Открыть панель", icon: "appearance", size: "small", onPress: view.Handler(() => { try { Layout.TogglePanel("studio"); } catch (e) {} }) }),
         ]);
       }),
@@ -425,23 +574,23 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddWindow({
       id: "float",
       title: "OpenCode Customizer",
-      width: 380,
-      height: 520,
-      minWidth: 300,
-      minHeight: 340,
+      width: 400,
+      height: 560,
+      minWidth: 320,
+      minHeight: 380,
       resizable: true,
       alwaysOnTop: false,
       render: (view) => ui.col({ gap: 10, pad: 12, w: "full", h: "full", fill: "bg-base", scrollY: true }, [
-        ui.row({ gap: 8, align: "center" }, [
-          ui.icon("appearance", { size: 15 }),
-          ui.text("OpenCode Customizer", { size: 13, weight: "semibold", color: "text-strong" }),
-        ]),
-        ui.text("Это отдельное окно: перетаскивай его за заголовок, меняй размер за край, закрепи поверх других окон или закрой.", { size: 11, color: "text-weak", wrap: true }),
-        buildControls(view, "oc-customizer-float"),
-        ui.row({ gap: 8, wrap: true }, [
-          ui.button({ key: "oc-customizer-ontop", text: "Поверх всех окон", icon: "window", size: "small", onPress: view.Handler(() => { try { Windows.SetAlwaysOnTop("float", true); } catch (e) {} }) }),
-          ui.button({ key: "oc-customizer-notontop", text: "Не поверх", icon: "layout", size: "small", onPress: view.Handler(() => { try { Windows.SetAlwaysOnTop("float", false); } catch (e) {} }) }),
-          ui.button({ key: "oc-customizer-close-float", text: "Закрыть окно", icon: "close", size: "small", onPress: view.Handler(() => { try { Windows.Close("float"); } catch (e) {} }) }),
+        buildStudio(view, "oc-studio-float", "float"),
+        ui.settingsList({ title: "Окно" }, [
+          ui.settingsRow(
+            { id: "oc-float-controls", title: "Плавающее окно", description: "Перетаскивай за заголовок, меняй размер за край" },
+            ui.row({ gap: 6, wrap: true }, [
+              ui.button({ key: "oc-float-ontop", text: "Поверх всех окон", icon: "window", size: "small", onPress: view.Handler(() => { try { Windows.SetAlwaysOnTop("float", true); } catch (e) {} }) }),
+              ui.button({ key: "oc-float-notontop", text: "Не поверх", icon: "layout", size: "small", onPress: view.Handler(() => { try { Windows.SetAlwaysOnTop("float", false); } catch (e) {} }) }),
+              ui.button({ key: "oc-float-close", text: "Закрыть окно", icon: "close", size: "small", onPress: view.Handler(() => { try { Windows.Close("float"); } catch (e) {} }) }),
+            ])
+          ),
         ]),
       ]),
     });
@@ -452,7 +601,7 @@ module.exports = plugin.defineWindow((ctx) => {
       alwaysInTitlebar: true,
       show: () => {
         if (!read().appearance.titlebar) return null;
-        return { icon: "appearance", label: "Customizer", title: "OpenCode Customizer — эффекты и окна" };
+        return { icon: "appearance", label: "Customizer", title: "OpenCode Customizer — обои, эффекты, окна" };
       },
       run: () => { try { Layout.TogglePanel("studio"); } catch (e) { console.warn("[oc-customizer] toggle panel failed: " + e); } },
     });
@@ -461,7 +610,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddCommand({
       id: "open",
       title: "Customizer: открыть панель",
-      description: "Панель кастомайзера: эффекты и окна",
+      description: "Панель кастомайзера: обои, эффекты, темы, окна",
       group: "Customizer",
       order: 10,
       bind: "mod+alt+c",
