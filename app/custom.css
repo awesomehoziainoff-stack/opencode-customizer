@@ -1,0 +1,21 @@
+/* ============================================================
+   custom.css — сюда можно писать ЛЮБОЙ CSS.
+   Файл применяется на лету (через ~1 секунду после сохранения)
+   и перекрывает стили приложения.
+
+   Полезные переменные темы приложения (можно переопределять):
+     --background-base, --background-weak, --background-strong
+     --text-base, --text-strong, --text-weak, --text-interactive-base
+     --font-family-sans, --font-family-mono
+     --radius-xs, --radius-sm, --radius-md, --radius-lg, --radius-xl
+
+   Примеры (раскомментируй нужное):
+
+   :root {
+     --font-family-sans: "Segoe UI Variable", "Segoe UI", sans-serif;
+   }
+
+   #oc-customizer-bg::before {
+     transform: scale(1.05);
+   }
+   ============================================================ */
